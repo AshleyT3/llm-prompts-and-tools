@@ -3,9 +3,8 @@
 | File | Description |
 |------|-------------|
 | [`claude_to_markdown.py`](claude_to_markdown.py) | Convert Claude Code JSONL conversation history to browsable Markdown files | 
-| [`claude_to_markdown_creation_prompt.md`](claude_to_markdown_creation_prompt.md) | A prompt that specifies the functionality of `claude_to_markdown.py` — feed it to any capable LLM to generate your own version, tweak it first to tailor the behavior, or simply read it as a precise functional spec |
+| [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters to export only matching conversations |
 | [`ollama_summarize_claude_markdown.py`](ollama_summarize_claude_markdown.py) | Summarize the Markdown sessions produced by `claude_to_markdown.py` using a local LLM via Ollama — one summary per session plus a consolidated digest, all offline |
-| [`ollama_summarize_claude_markdown_creation_prompt.md`](ollama_summarize_claude_markdown_creation_prompt.md) | A prompt that specifies the functionality of `ollama_summarize_claude_markdown.py` — feed it to any capable LLM to generate your own version, tweak it first to tailor the behavior, or simply read it as a precise functional spec |
 
 ---
 
@@ -70,13 +69,114 @@ optional arguments:
   --include-untimed     Include sessions with no timestamp (skipped by default)
 ```
 
-### The creation prompt
+---
 
-[`claude_to_markdown_creation_prompt.md`](claude_to_markdown_creation_prompt.md) is a prompt that specifies the functionality of `claude_to_markdown.py`. You can use it to:
+## claude_ai_to_markdown.py
 
-- Generate your own version of the script with any capable AI code generator
-- Tweak the prompt first to customize the behavior (output format, naming conventions, extra features)
-- Read it as documentation or functional specification for the claude_to_markdown script
+### The problem
+
+claude.ai (the web, desktop and mobile chat app) can export all of your data: Settings → Privacy → Export data. The export arrives as a manifest of zip files, and your chats are all in one `conversations.json`, which can run to hundreds of megabytes. It's hard to search, and reading a conversation means picking through nested JSON: content blocks, thinking, tool calls, branches from edits and retries.
+
+Claude Code sessions are not in this export; use `claude_to_markdown.py` for those.
+
+### The solution
+
+`claude_ai_to_markdown.py` turns `conversations.json` into one Markdown file per conversation, ready to grep or browse in VS Code. Filters let you export only the conversations you're looking for.
+
+**What you get:**
+- One `.md` file per conversation, named `YYYYMMDD-HHMM-<title>-<id8>.md` (local time; `<id8>` is the first 8 characters of the conversation ID; untitled chats use `untitled`)
+- Conversation ID, title, created/updated times and message counts at the top of each file
+- `# Prompt N` / `# Response N` headings with local timestamps, like `claude_to_markdown.py`
+- Thinking, tool calls and results, attachments and injected system prompts under `## ` subheadings; each can be left out
+- The latest branch in order, then any earlier branches (from edits and retries) under `# Other branches`
+- Images, uploaded files and documents are listed by name; their contents aren't in the export
+- Messages the export kept as metadata only are marked `(empty in the export)`
+
+**Filters** select whole conversations, never parts. Each is a regex *search* (plain words work as-is, no `.*` needed), case is ignored unless `--case-sensitive`, and all branches are searched. When you give several, a conversation must match all of them.
+
+| Filter | Matches |
+|--------|---------|
+| `--name` | Conversation title |
+| `--chat` | Your prompts and Claude's replies |
+| `--detail` | Thinking, tool calls and results, attachments, file names, injected system prompts |
+| `--any` | Title, chat or detail |
+| `--empty any\|all` | Conversations with at least one empty message (`any`) or only empty messages (`all`) |
+
+### Requirements
+
+- Python 3.10+
+- No third-party dependencies (stdlib only)
+
+### Usage
+
+```bash
+# Convert everything (input can be conversations.json, its folder, or conversations-000.zip)
+python scripts/claude_ai_to_markdown.py export/conversations -o ./claude-ai-history/
+
+# Conversations mentioning a phrase anywhere
+python scripts/claude_ai_to_markdown.py export/conversations -o ./out/ --any "veggie burger"
+
+# Titles mentioning veggie burger that have a prompt or reply mentioning ketchup
+python scripts/claude_ai_to_markdown.py export/conversations -o ./out/ --name "veggie burger" --chat ketchup
+
+# List matches without writing anything
+python scripts/claude_ai_to_markdown.py export/conversations --any "veggie burger" --dry-run
+
+# Find conversations the export kept with every message empty
+python scripts/claude_ai_to_markdown.py export/conversations --empty all --dry-run
+
+# Prompts and replies only
+python scripts/claude_ai_to_markdown.py export/conversations -o ./out/ --no-thinking --no-tools --no-system
+```
+
+### CLI reference
+
+```
+usage: claude_ai_to_markdown [-h] [-o OUTPUT] [--name NAME] [--chat CHAT]
+                             [--detail DETAIL] [--any ANY] [--empty {any,all}]
+                             [--case-sensitive] [--no-thinking] [--no-tools]
+                             [--no-attachments] [--no-system]
+                             [--search-result-text] [--main-only]
+                             [--no-escape-angles] [--dry-run]
+                             input
+
+positional arguments:
+  input                 conversations.json, a folder containing it, or the
+                        export .zip
+
+options:
+  -o, --output OUTPUT   Output folder (default: ./YYYYMMDD-claude-ai-markdown)
+  --dry-run             List matching conversations; write nothing
+
+filters (regex search; AND-ed; whole conversations):
+  --name NAME           Conversation title must match
+  --chat CHAT           A prompt or reply must match
+  --detail DETAIL       Thinking, tool call/result, attachment, file name or
+                        injected prompt must match
+  --any ANY             Title, chat or detail must match
+  --empty {any,all}     Only conversations with empty messages (kept by the
+                        export with no text, blocks, attachments or files):
+                        any = at least one, all = every message
+  --case-sensitive      Match case (default: ignore case)
+
+what to include in the Markdown:
+  --no-thinking         Leave out thinking blocks
+  --no-tools            Leave out tool calls and results
+  --no-attachments      Leave out attachment text
+  --no-system           Leave out injected system prompts
+  --search-result-text  Include full page text of web search results (default:
+                        title and link only)
+  --main-only           Leave out other branches from edits and retries
+  --no-escape-angles    Keep < and > as-is in chat text (default: \< \> so
+                        Markdown viewers show them)
+```
+
+### Notes on the export format
+
+- Strings need only standard JSON decoding; after that they're plain Markdown. No further unescaping is needed (it would damage code samples).
+- Each message's content blocks are the source of truth. The message-level `text` field is derived: thinking and text joined, with tool blocks replaced by "This block is not supported on your current device yet." placeholders. The script ignores it.
+- Conversations don't record which project they belong to, so projects can't be linked to chats.
+- Output uses LF line endings; CRLF in pasted text is normalized to LF.
 
 ---
 
@@ -149,13 +249,13 @@ optional arguments:
                         where details are dropped between phases
 ```
 
-### The creation prompt
+### Design notes
 
-[`ollama_summarize_claude_markdown_creation_prompt.md`](ollama_summarize_claude_markdown_creation_prompt.md) is a prompt that specifies the functionality of `ollama_summarize_claude_markdown.py`. You can use it to:
+Lessons that shaped the script, useful if you're building your own local summarizer:
 
-- Generate your own version of the script with any capable AI code generator
-- Tweak the prompt first to customize the behavior (model, chunking, prompts, output structure)
-- Read it as documentation or functional specification for the ollama_summarize_claude_markdown script
+- **Keep `num_ctx` constant for the whole run.** Changing it between Ollama calls restarts Ollama's runner process, which wastes time mid-run. The script picks `num_ctx` once, from a table keyed by `--parallel`: 32K at `-p 1`, 16K at `-p 2`, 8K at `-p 3` and `-p 4`. That keeps the total KV cache (`parallel × num_ctx`) roughly constant, about 5 GiB on a 32 GB GPU.
+- **Use one model for every phase.** Switching models mid-run also forces an unload and reload. With one model, memory cost is predictable: model weights + N × `num_ctx` KV cache.
+- **Keep map chunks small, whatever the context size.** The limit is output, not input: a summary that keeps file names, commands and error messages is token-dense, so a large chunk hits the generation cap and silently drops content. Chunk size is fixed (4,000 tokens); only the generation caps grow with `num_ctx`.
 
 ## run_ollama_summarize_claude_markdown.ps1
 
