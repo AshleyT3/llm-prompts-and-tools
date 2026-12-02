@@ -368,66 +368,88 @@ def generate_markdown(messages: List[Dict[str, Any]],
 # Conversion
 # ---------------------------------------------------------------------------
 
+def output_is_current(output_path: Path,
+                      session_jsonl_path: Path,
+                      subdir_files: List[Path]) -> bool:
+    """
+    Return True when output_path exists and is at least as new as every input
+    (the main session file and all its session-subdirectory files), meaning a
+    reconversion would reproduce the same content.
+    """
+    if not output_path.exists():
+        return False
+    try:
+        out_mtime = output_path.stat().st_mtime
+        newest_input = session_jsonl_path.stat().st_mtime
+        for sub_path in subdir_files:
+            newest_input = max(newest_input, sub_path.stat().st_mtime)
+    except OSError:
+        return False  # if any file vanished mid-run, don't skip
+    return out_mtime >= newest_input
+
+
 def convert_jsonl_to_markdown(session_jsonl_path: Path,
                               output_dir: Optional[Path] = None,
                               prefix_timestamp: bool = True,
                               prefix_project: bool = True,
-                              include_untimed: bool = False) -> Optional[Path]:
+                              include_untimed: bool = False,
+                              newer_only: bool = True) -> Tuple[str, Optional[Path]]:
     """
     Convert a top-level session JSONL file (and its session subdirectory)
     to Markdown.
+
+    Returns (status, output_path) where status is one of:
+      'converted' — markdown written to output_path
+      'untimed'   — skipped: no timestamp found and timestamp-prefixing active
+      'uptodate'  — skipped: existing output is newer than all inputs
+                    (newer_only mode; output_path is the existing file)
     """
     if not session_jsonl_path.exists():
         raise FileNotFoundError(f"File not found: {session_jsonl_path}")
 
-    # Parse messages from main session file
-    messages = parse_jsonl_to_messages(session_jsonl_path)
-
-    # Find and merge messages from session-specific subdirectory
     subdir_files = find_session_subdir_files(session_jsonl_path)
-    for sub_path in subdir_files:
-        sub_messages = parse_jsonl_to_messages(sub_path)
-        messages.extend(sub_messages)
 
-    # Re-sort after merging
-    messages.sort(key=lambda x: x['timestamp'])
-
-    # Extract metadata
-    session_id = session_jsonl_path.stem
-    custom_title = extract_custom_title(session_jsonl_path)
-
-    # Generate markdown
-    markdown = generate_markdown(messages, session_id=session_id,
-                                 custom_title=custom_title)
-
-    # Build output filename with optional prefixes
+    # Build the output filename/path up front so the newer-only check can run
+    # before the (potentially expensive) full parse of large session files.
     filename = session_jsonl_path.name
     if prefix_project:
         project_dir_name = session_jsonl_path.parent.name
         filename = f"{project_dir_name}-{filename}"
-    write_file = True
     if prefix_timestamp:
         ts_prefix = get_earliest_timestamp(session_jsonl_path)
         if ts_prefix:
             filename = f"{ts_prefix}-{filename}"
         elif not include_untimed:
-            write_file = False
+            return 'untimed', None
 
-    if not write_file:
-        return None
-
-    # Determine output path
     if output_dir:
         output_path = output_dir / f"{filename}.md"
     else:
         output_path = session_jsonl_path.parent / f"{filename}.md"
+
+    # Skip when an existing output is at least as new as every input file.
+    if newer_only and output_is_current(output_path, session_jsonl_path, subdir_files):
+        return 'uptodate', output_path
+
+    # Parse messages from the main session file + session subdirectory, merge,
+    # and sort by timestamp.
+    messages = parse_jsonl_to_messages(session_jsonl_path)
+    for sub_path in subdir_files:
+        messages.extend(parse_jsonl_to_messages(sub_path))
+    messages.sort(key=lambda x: x['timestamp'])
+
+    # Extract metadata and generate markdown
+    session_id = session_jsonl_path.stem
+    custom_title = extract_custom_title(session_jsonl_path)
+    markdown = generate_markdown(messages, session_id=session_id,
+                                 custom_title=custom_title)
 
     # Write file
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, 'w', encoding='utf-8') as f:
         f.write(markdown)
 
-    return output_path
+    return 'converted', output_path
 
 
 def convert_batch(jsonl_paths: List[Path],
@@ -435,6 +457,7 @@ def convert_batch(jsonl_paths: List[Path],
                   prefix_timestamp: bool = True,
                   prefix_project: bool = True,
                   include_untimed: bool = False,
+                  newer_only: bool = True,
                   verbose: bool = True) -> Tuple[int, int, int]:
     """Convert multiple JSONL files to Markdown.
 
@@ -450,20 +473,25 @@ def convert_batch(jsonl_paths: List[Path],
             print(f"[{i}/{total}] Converting: {jsonl_path.name}...")
 
         try:
-            output_path = convert_jsonl_to_markdown(
+            status, output_path = convert_jsonl_to_markdown(
                 jsonl_path, output_dir,
                 prefix_timestamp=prefix_timestamp,
                 prefix_project=prefix_project,
                 include_untimed=include_untimed,
+                newer_only=newer_only,
             )
-            if output_path is None:
-                skipped += 1
-                if verbose:
-                    print(f"  (skipped — no timestamp found)")
-            else:
+            if status == 'converted':
                 success += 1
                 if verbose:
                     print(f"  -> {output_path}")
+            elif status == 'uptodate':
+                skipped += 1
+                if verbose:
+                    print("  (skipped — output is up to date)")
+            else:  # 'untimed'
+                skipped += 1
+                if verbose:
+                    print("  (skipped — no timestamp found)")
         except Exception as e:
             failed += 1
             print(f"  ERROR: {e}", file=sys.stderr)
@@ -529,12 +557,21 @@ Examples:
         help='Include files with no timestamp even when --prefix-timestamp is active '
              '(by default such files are skipped)',
     )
+    parser.add_argument(
+        '--no-newer-only',
+        action='store_true',
+        default=False,
+        help='Reconvert every session even when an up-to-date .md already exists '
+             '(by default, a session whose output is at least as new as its '
+             'source files is skipped)',
+    )
 
     args = parser.parse_args()
 
     prefix_timestamp = not args.no_prefix_timestamp
     prefix_project = not args.no_prefix_project
     include_untimed = args.include_untimed
+    newer_only = not args.no_newer_only
 
     # Resolve input paths
     input_paths = [Path(p).expanduser().resolve() for p in args.paths]
@@ -581,6 +618,7 @@ Examples:
     print(f"Files to convert: {len(jsonl_files)}")
     print(f"Prefix timestamp: {'yes' if prefix_timestamp else 'no'}")
     print(f"Prefix project:   {'yes' if prefix_project else 'no'}")
+    print(f"Newer-only:       {'yes (skip up-to-date output)' if newer_only else 'no (reconvert all)'}")
     if prefix_timestamp:
         print(f"Include untimed:  {'yes' if include_untimed else 'no (skipped by default)'}")
     if output_dir:
@@ -596,6 +634,7 @@ Examples:
             prefix_timestamp=prefix_timestamp,
             prefix_project=prefix_project,
             include_untimed=include_untimed,
+            newer_only=newer_only,
         )
     except KeyboardInterrupt:
         print("\n\nConversion interrupted by user", file=sys.stderr)
