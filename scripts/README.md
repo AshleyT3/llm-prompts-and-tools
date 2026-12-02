@@ -92,7 +92,17 @@ Claude Code sessions are not in this export; use `claude_to_markdown.py` for tho
 - Images, uploaded files and documents are listed by name; their contents aren't in the export
 - Messages the export kept as metadata only are marked `(empty in the export)`
 
-**Filters** select whole conversations, never parts. Each is a regex *search* (plain words work as-is, no `.*` needed), case is ignored unless `--case-sensitive`, and all branches are searched. When you give several, a conversation must match all of them.
+**Filters** select whole conversations, never parts. Each is a regex *search* (plain words work as-is, no `.*` needed), and case is ignored unless `--case-sensitive`. When you give several, a conversation must match all of them.
+
+By default the filters search only what gets written, so every match is in the output: the `--no-…` switches and `--main-only` narrow the search too. `--scope` widens it:
+
+| `--scope` | Searches |
+|-----------|----------|
+| `output` (default) | Only what gets written |
+| `noweb` | Everything except web search page text: thinking, tools, attachments, system prompts and all branches, even when left out of the output |
+| `all` | Everything, including web search page text |
+
+Use whole-word patterns such as `\b(cats|dogs)\b` to avoid matches inside longer words (`copycats`, `watchdogs`).
 
 | Filter | Matches |
 |--------|---------|
@@ -134,10 +144,10 @@ python scripts/claude_ai_to_markdown.py export/conversations -o ./out/ --no-thin
 ```
 usage: claude_ai_to_markdown [-h] [-o OUTPUT] [--name NAME] [--chat CHAT]
                              [--detail DETAIL] [--any ANY] [--empty {any,all}]
-                             [--case-sensitive] [--no-thinking] [--no-tools]
-                             [--no-attachments] [--no-system]
-                             [--search-result-text] [--main-only]
-                             [--no-escape-angles] [--dry-run]
+                             [--case-sensitive] [--scope {output,noweb,all}]
+                             [--no-thinking] [--no-tools] [--no-attachments]
+                             [--no-system] [--search-result-text]
+                             [--main-only] [--no-escape-angles] [--dry-run]
                              input
 
 positional arguments:
@@ -158,6 +168,10 @@ filters (regex search; AND-ed; whole conversations):
                         export with no text, blocks, attachments or files):
                         any = at least one, all = every message
   --case-sensitive      Match case (default: ignore case)
+  --scope {output,noweb,all}
+                        What the filters search: output = only what gets
+                        written (default); noweb = everything except web
+                        search page text; all = everything
 
 what to include in the Markdown:
   --no-thinking         Leave out thinking blocks

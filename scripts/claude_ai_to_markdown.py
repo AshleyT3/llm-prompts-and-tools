@@ -16,7 +16,9 @@ or not at all; matching is a regex *search*, so plain words work as-is):
   --any    REGEX  title, chat or detail (one place is enough)
   --empty  any|all  conversations with at least one / only empty messages
                   (messages the export kept as metadata only)
-Matching ignores case unless --case-sensitive.  All branches are searched.
+Matching ignores case unless --case-sensitive.  By default the filters search
+only what gets written (--scope output); --scope noweb adds everything except
+web search page text, --scope all searches everything.
 """
 
 import argparse
@@ -166,33 +168,59 @@ def to_text(value: Any) -> str:
 # "This block is not supported on your current device yet." placeholders.
 # The content blocks are the source of truth, so 'text' is ignored.
 
-def chat_texts(conv: Dict) -> Iterable[str]:
-    for m in conv['chat_messages']:
+class Scope:
+    """What the filters search (--scope).
+
+    output: only what gets written (follows --no-* switches and --main-only)
+    noweb:  everything except web search page text (unless it is written)
+    all:    everything
+    """
+    def __init__(self, o: 'Opts', scope: str):
+        wide = scope != 'output'
+        self.thinking = o.thinking or wide
+        self.tools = o.tools or wide
+        self.attachments = o.attachments or wide
+        self.system = o.system or wide
+        self.branches = o.branches or wide
+        self.web = o.search_text or scope == 'all'
+
+
+def scoped_messages(conv: Dict, s: Scope) -> List[Dict]:
+    msgs = conv['chat_messages']
+    return msgs if s.branches else main_path(msgs)
+
+
+def chat_texts(conv: Dict, s: Scope) -> Iterable[str]:
+    for m in scoped_messages(conv, s):
         for b in m.get('content') or []:
             if b.get('type') == 'text' and b.get('text'):
                 yield b['text']
 
 
-def detail_texts(conv: Dict) -> Iterable[str]:
-    for m in conv['chat_messages']:
-        for a in m.get('attachments') or []:
-            yield a.get('file_name') or ''
-            yield a.get('extracted_content') or ''
+def detail_texts(conv: Dict, s: Scope) -> Iterable[str]:
+    for m in scoped_messages(conv, s):
+        if s.attachments:
+            for a in m.get('attachments') or []:
+                yield a.get('file_name') or ''
+                yield a.get('extracted_content') or ''
         for f in m.get('files') or []:
             yield f.get('file_name') or ''
         for b in m.get('content') or []:
             t = b.get('type')
-            if t == 'thinking':
+            if t == 'thinking' and s.thinking:
                 yield b.get('thinking') or ''
-            elif t == 'tool_use':
+            elif t == 'tool_use' and s.tools:
                 yield b.get('name') or ''
                 yield to_text(b.get('input') or {})
-            elif t == 'tool_result':
+            elif t == 'tool_result' and s.tools:
                 for it in b.get('content') or []:
-                    for k in ('text', 'title', 'url', 'name', 'file_path'):
+                    keys = ['title', 'url', 'name', 'file_path']
+                    if it.get('type') != 'knowledge' or s.web:
+                        keys.append('text')  # web search page text only if in scope
+                    for k in keys:
                         if isinstance(it.get(k), str):
                             yield it[k]
-            elif t == 'injected_prompt_block':
+            elif t == 'injected_prompt_block' and s.system:
                 yield to_text(b.get('prompt') or '')
             elif t == 'document':
                 yield b.get('title') or ''
@@ -221,17 +249,17 @@ def empty_ok(conv: Dict, mode: Optional[str]) -> bool:
     return e > 0 if mode == 'any' else (n > 0 and e == n)
 
 
-def conversation_matches(conv: Dict, f: Dict[str, Optional[re.Pattern]]) -> bool:
+def conversation_matches(conv: Dict, f: Dict[str, Optional[re.Pattern]], s: Scope) -> bool:
     name = conv.get('name') or ''
     if f['name'] and not f['name'].search(name):
         return False
-    if not any_match(f['chat'], chat_texts(conv)):
+    if not any_match(f['chat'], chat_texts(conv, s)):
         return False
-    if not any_match(f['detail'], detail_texts(conv)):
+    if not any_match(f['detail'], detail_texts(conv, s)):
         return False
     if f['any'] and not (f['any'].search(name)
-                         or any_match(f['any'], chat_texts(conv))
-                         or any_match(f['any'], detail_texts(conv))):
+                         or any_match(f['any'], chat_texts(conv, s))
+                         or any_match(f['any'], detail_texts(conv, s))):
         return False
     return True
 
@@ -418,6 +446,9 @@ Examples:
                    help='Only conversations with empty messages (kept by the export with no '
                         'text, blocks, attachments or files): any = at least one, all = every message')
     g.add_argument('--case-sensitive', action='store_true', help='Match case (default: ignore case)')
+    g.add_argument('--scope', choices=('output', 'noweb', 'all'), default='output',
+                   help='What the filters search: output = only what gets written (default); '
+                        'noweb = everything except web search page text; all = everything')
     r = p.add_argument_group('what to include in the Markdown')
     r.add_argument('--no-thinking', action='store_true', help='Leave out thinking blocks')
     r.add_argument('--no-tools', action='store_true', help='Leave out tool calls and results')
@@ -443,7 +474,9 @@ Examples:
     except (OSError, ValueError, zipfile.BadZipFile) as e:
         sys.exit(f'Error: {e}')
 
-    selected = [c for c in convs if conversation_matches(c, filters)
+    o = Opts(a)
+    scope = Scope(o, a.scope)
+    selected = [c for c in convs if conversation_matches(c, filters, scope)
                 and empty_ok(c, a.empty)]
     selected.sort(key=lambda c: c.get('created_at') or '')
 
@@ -456,7 +489,6 @@ Examples:
 
     out_dir = Path(a.output or f"{datetime.now().strftime('%Y%m%d')}-claude-ai-markdown")
     out_dir.mkdir(parents=True, exist_ok=True)
-    o = Opts(a)
     failed = 0
     for c in selected:
         try:
