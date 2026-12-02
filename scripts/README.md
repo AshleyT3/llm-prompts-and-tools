@@ -3,7 +3,7 @@
 | File | Description |
 |------|-------------|
 | [`claude_to_markdown.py`](claude_to_markdown.py) | Convert Claude Code JSONL conversation history to browsable Markdown files | 
-| [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters to export only matching conversations |
+| [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai (Claude chat app: web, desktop, mobile) data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters to export only matching conversations |
 | [`ollama_summarize_claude_markdown.py`](ollama_summarize_claude_markdown.py) | Summarize the Markdown sessions produced by `claude_to_markdown.py` using a local LLM via Ollama — one summary per session plus a consolidated digest, all offline |
 
 ---
