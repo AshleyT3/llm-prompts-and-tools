@@ -6,12 +6,9 @@ A growing collection of scripts and prompts for working more effectively with AI
 
 ## scripts/
 
-| Script | Description |
-|--------|-------------|
-| [`claude_to_markdown.py`](scripts/claude_to_markdown.py) | Convert Claude Code JSONL conversation history to browsable Markdown files |
-| [`ollama_summarize_claude_markdown.py`](scripts/ollama_summarize_claude_markdown.py) | Summarize those Markdown sessions locally via [Ollama](https://ollama.com/) — one summary per session plus a consolidated digest |
+Python scripts for turning Claude Code sessions and claude.ai exports into greppable Markdown, and for summarizing those files locally with Ollama. Start with `claude_to_markdown2.py`; `claude_to_markdown.py` (shown in the demo video) still works unchanged.
 
-See [`scripts/`](scripts/) for full documentation.
+See [`scripts/README.md`](scripts/README.md) for the full list and documentation.
 
 ---
 

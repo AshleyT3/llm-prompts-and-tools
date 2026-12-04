@@ -6,6 +6,7 @@
 | [`claude_to_markdown.py`](claude_to_markdown.py) | The original Claude Code JSONL to Markdown converter, as shown in the demo video. Still works; unchanged |
 | [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai (Claude chat app: web, desktop, mobile) data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters. Still works with the same switches and output; it now uses `claude_to_markdown2.py`, which must be in the same folder |
 | [`ollama_summarize_claude_markdown.py`](ollama_summarize_claude_markdown.py) | Summarize the Markdown sessions produced by `claude_to_markdown.py` using a local LLM via Ollama — one summary per session plus a consolidated digest, all offline |
+| [`run_ollama_summarize_claude_markdown.ps1`](run_ollama_summarize_claude_markdown.ps1) | PowerShell wrapper for `ollama_summarize_claude_markdown.py`: writes each run to a new timestamped folder and saves the output to `log.txt` there, with model, parallel and resume options |
 
 ---
 
