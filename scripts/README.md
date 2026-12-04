@@ -2,9 +2,138 @@
 
 | File | Description |
 |------|-------------|
-| [`claude_to_markdown.py`](claude_to_markdown.py) | Convert Claude Code JSONL conversation history to browsable Markdown files | 
-| [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai (Claude chat app: web, desktop, mobile) data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters to export only matching conversations |
+| [`claude_to_markdown2.py`](claude_to_markdown2.py) | **Recommended.** Convert Claude Code sessions *and* claude.ai exports to greppable Markdown, one file per session. Main conversation only by default (your prompts and Claude's replies); switches add thinking, tools, agents, branches and more; regex filters export only matching sessions |
+| [`claude_to_markdown.py`](claude_to_markdown.py) | The original Claude Code JSONL to Markdown converter, as shown in the demo video. Still works; unchanged |
+| [`claude_ai_to_markdown.py`](claude_ai_to_markdown.py) | Convert a claude.ai (Claude chat app: web, desktop, mobile) data export (`conversations.json`) to greppable Markdown, one file per conversation, with regex filters. Still works with the same switches and output; it now uses `claude_to_markdown2.py`, which must be in the same folder |
 | [`ollama_summarize_claude_markdown.py`](ollama_summarize_claude_markdown.py) | Summarize the Markdown sessions produced by `claude_to_markdown.py` using a local LLM via Ollama — one summary per session plus a consolidated digest, all offline |
+
+---
+
+## claude_to_markdown2.py
+
+### The problem
+
+`claude_to_markdown.py` writes everything in a Claude Code session file as Prompt and Response headings: subagent conversations, slash-command output, compaction summaries and interruptions all look like your prompts. That's fine for finding something you remember, but it gets in the way when you (or an LLM) want to read or count the actual conversation between you and Claude. claude.ai exports needed a separate script with different switches.
+
+### The solution
+
+`claude_to_markdown2.py` handles both sources, detected automatically, and by default writes only the main conversation: your prompts and Claude's replies. Everything else is one switch away.
+
+**What you get by default:**
+- One `.md` file per session. Claude Code files keep the names `claude_to_markdown.py` uses (`YYYYMMDD-HHMM-<project>-<session-id>.jsonl.md`); claude.ai files are `YYYYMMDD-HHMM-<title>-<id8>.md`
+- `# Prompt N` / `# Response N` headings with local timestamps. N counts only prompts you typed, and each Claude turn is one Response
+- Claude Code header: session ID, title (your `/rename` title, else Claude Code's generated one), project, created and updated times
+- The latest branch only, followed in order even when a file restarts its chain after a resume or compaction
+- Lines the script adds itself start with `> [note]`, so they can't be mistaken for conversation:
+  - `> [note] Interrupted by you.`
+  - `> [note] You ran /model` (slash commands Claude didn't answer; ones it did answer, such as skills, are Prompts)
+  - `> [note] You rejected Claude's Edit call and said:` followed by your words
+  - `> [note] You answered Claude's question:` followed by your answers
+  - `> [note] Context compacted here.`
+- Side questions you asked while Claude kept working, under `# Side questions`
+- claude.ai: text you pasted (`## Pasted text`), and attachment, file, image and document names
+- Duplicate copies of a session (for example from backups of `~/.claude/projects`) are reduced to the largest copy
+
+**Switches add:**
+
+| Switch | Adds |
+|--------|------|
+| `--thinking` | Claude's thinking (newer Claude Code versions save only a placeholder for many thinking blocks, so this can be patchy) |
+| `--tools` | Tool calls and results |
+| `--attachments` | claude.ai: attached files' text |
+| `--system` | Injected prompts, slash-command output, system reminders, meta text |
+| `--branches` | Earlier versions from edits, retries and rewinds, under `# Other branches` |
+| `--agents` | Claude Code: subagent conversations, under `# Agents` (`# Agent Prompt` is the task Claude gave the agent) |
+| `--compactions` | Claude Code: the full compaction summaries Claude wrote, in a fenced block after a `> [note]` line. A summary that starts a file is always written, since it may be the only record of what came before |
+| `--all` | All of the above |
+
+**Filters** work as in `claude_ai_to_markdown.py` below: `--name`, `--chat`, `--detail`, `--any` and `--empty` (claude.ai only), with `--scope` and `--case-sensitive`.
+
+### Requirements
+
+- Python 3.10+
+- No third-party dependencies (stdlib only)
+
+### Usage
+
+```bash
+# Claude Code: every session under the projects folder
+python scripts/claude_to_markdown2.py ~/.claude/projects/ -o ./claude-history/
+
+# claude.ai export (conversations.json, its folder, or the .zip)
+python scripts/claude_to_markdown2.py export/conversations -o ./claude-ai-history/
+
+# Both at once, into one folder
+python scripts/claude_to_markdown2.py ~/.claude/projects/ export/conversations -o ./all-history/
+
+# Everything: thinking, tools, agents, branches, compaction summaries...
+python scripts/claude_to_markdown2.py ~/.claude/projects/ -o ./claude-history-full/ --all
+
+# Sessions where a prompt or reply mentions TypeScript; list only
+python scripts/claude_to_markdown2.py ~/.claude/projects/ --chat typescript --dry-run
+```
+
+### CLI reference
+
+```
+usage: claude_to_markdown2 [-h] [-o OUTPUT] [--name NAME] [--chat CHAT]
+                           [--detail DETAIL] [--any ANY] [--empty {any,all}]
+                           [--case-sensitive] [--scope {output,noweb,all}]
+                           [--thinking] [--tools] [--attachments] [--system]
+                           [--branches] [--agents] [--compactions] [--all]
+                           [--search-result-text] [--no-escape-angles]
+                           [--dry-run]
+                           input [input ...]
+
+positional arguments:
+  input                 claude.ai: conversations.json, a folder containing it,
+                        or the .zip; Claude Code: .jsonl files or folders to
+                        search
+
+options:
+  -o, --output OUTPUT   Output folder (default: ./YYYYMMDD-claude-markdown)
+  --dry-run             List matching sessions; write nothing
+
+filters (regex search; AND-ed; whole sessions):
+  --name NAME           Title must match
+  --chat CHAT           A prompt or reply must match
+  --detail DETAIL       Thinking, tool call/result, attachment, system text,
+                        agent or compaction text must match
+  --any ANY             Title, chat or detail must match
+  --empty {any,all}     claude.ai only: conversations with empty messages
+                        (kept by the export with no content): any = at least
+                        one, all = every message
+  --case-sensitive      Match case (default: ignore case)
+  --scope {output,noweb,all}
+                        What the filters search: output = only what gets
+                        written (default); noweb = everything except web
+                        search page text; all = everything
+
+what to add to the main conversation:
+  --thinking            Claude's thinking (when saved)
+  --tools               Tool calls and results
+  --attachments         claude.ai: attached files' text (file names and text
+                        you pasted are always shown)
+  --system              System text: injected prompts, slash-command output,
+                        reminders, meta text
+  --branches            Other branches from edits, retries and rewinds
+  --agents              Claude Code: subagent conversations
+  --compactions         Claude Code: full compaction summaries (default: a
+                        one-line note, except a summary that starts a file,
+                        which is always written)
+  --all                 All of the above
+  --search-result-text  claude.ai: full page text of web search results (not
+                        part of --all)
+  --no-escape-angles    Keep < and > as-is in chat text (default: \< \> so
+                        Markdown viewers show them)
+```
+
+### Notes on the Claude Code format
+
+- Each session file is a chain of entries (`uuid` → `parentUuid`). Besides your prompts and Claude's replies it holds tool results (stored as user entries), slash-command and meta text, compaction summaries (written by Claude but stored as user entries), and, in older versions, subagent entries marked `isSidechain`. Newer versions put each subagent in `<session-id>/subagents/agent-<id>.jsonl`.
+- Side-question agent files start with a copy of the main conversation; only their own entries are written.
+- Claude Code's own housekeeping agents (compaction, prompt suggestions) are skipped.
+- Unlike `claude_to_markdown.py`, text is not de-escaped a second time, so backslashes in code come out as Claude wrote them.
 
 ---
 
@@ -77,7 +206,7 @@ optional arguments:
 
 claude.ai (the web, desktop and mobile chat app) can export all of your data: Settings → Privacy → Export data. The export arrives as a manifest of zip files, and your chats are all in one `conversations.json`, which can run to hundreds of megabytes. It's hard to search, and reading a conversation means picking through nested JSON: content blocks, thinking, tool calls, branches from edits and retries.
 
-Claude Code sessions are not in this export; use `claude_to_markdown.py` for those.
+Claude Code sessions are not in this export; use `claude_to_markdown2.py` (or `claude_to_markdown.py`) for those. `claude_to_markdown2.py` also handles this export, with the main conversation only by default; this script keeps its own switches and include-everything defaults, and needs `claude_to_markdown2.py` in the same folder.
 
 ### The solution
 
